@@ -497,13 +497,15 @@ def score_effort(e: dict) -> dict:
 
 def poll_portwatch():
     d, _ = gh(PORTWATCH_URL)
-    tracked = [e for e in d.get("efforts", []) if e.get("tier") == "tracked" and not e.get("nuked")]
+    # PortWatch countsInHeadline: not nuked, or nuked with keepScore (e.g. Belobug) -> still counts for the headline
+    keeps = lambda e: not e.get("nuked") or (isinstance(e.get("nuked"), dict) and e["nuked"].get("keepScore") is True)
+    tracked = [e for e in d.get("efforts", []) if e.get("tier") == "tracked" and keeps(e)]
     order = lambda r: (-r["score"], -((r["e"].get("stats") or {}).get("stars") or 0))
     everyone = sorted(({**score_effort(e), "e": e} for e in tracked), key=order)
     # PortWatch (since 2026-11-24): only public code is ranked; private builds are listed under what they build on,
     # unranked, but still count for the headline number.
     is_public = lambda e: isinstance(e.get("repo"), str) and "/" in e["repo"]
-    ranked = [r for r in everyone if is_public(r["e"])]
+    ranked = [r for r in everyone if is_public(r["e"]) and not r["e"].get("nuked")]
     names = {e.get("id"): e.get("name") for e in d.get("efforts", [])}
     private = [{"name": str(r["e"].get("name", ""))[:40], "score": r["score"], "stage": r["reachedLabel"],
                 "fps": (r["e"].get("gta") or {}).get("fps"), "byline": str(r["e"].get("byline") or "")[:90],
@@ -512,7 +514,8 @@ def poll_portwatch():
                 "highlights": [str(h)[:110] for h in (r["e"].get("highlights") or [])[:3]],
                 "blockers": [str(h)[:110] for h in (r["e"].get("blockers") or [])[:3]],
                 "verification": r["e"].get("verification"),
-                "tracks": track_view(r, r["e"].get("gta") or {}), "playable": r["reached"] in ("playable", "complete")} for r in everyone if not is_public(r["e"])]
+                "tracks": track_view(r, r["e"].get("gta") or {}), "playable": r["reached"] in ("playable", "complete"),
+                "removed": bool(r["e"].get("nuked"))} for r in everyone if not is_public(r["e"]) or r["e"].get("nuked")]
     repo_re = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
     out = []
     for i, r in enumerate(ranked[:40]):

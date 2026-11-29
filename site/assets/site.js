@@ -158,14 +158,14 @@ function renderLeaders(){
   const ours = new Set(D.portwatch.ours || []);
   $("#leadgrid").innerHTML = leaders(4).map(r => { const st = r.pub ? stats(r.repo) : null, h = (r.highlights || [])[0], bl = (r.blockers || [])[0];
     return `<article class="ld card reveal" style="--acc:${esc(r.color)}">
-      <div class="ld-tags"><span class="${r.pub ? "t-pub" : "t-prv"}">${r.pub ? "#" + r.rank + " public" : "Private"}</span>${ours.has(r.repo) ? '<span class="t-ours">On stream</span>' : ""}</div>
+      <div class="ld-tags"><span class="${r.removed ? "t-rmv" : r.pub ? "t-pub" : "t-prv"}">${r.removed ? "Removed · still counts" : r.pub ? "#" + r.rank + " public" : "Private"}</span>${ours.has(r.repo) ? '<span class="t-ours">On stream</span>' : ""}</div>
       <div class="ld-who">${avatar(r)}<h3>${esc(r.short)}</h3></div>
       <div class="ld-sc"><b>${r.score}</b><small>/100</small></div>
       ${segBar(r.score, "sb-sm")}${trackBars(r)}
       <p class="ld-st">${esc(r.stage)}${r.fps ? ` · ~${r.fps} fps` : ""}</p>
       ${st ? `<dl class="ld-dl"><div><dt>Stars</dt><dd>${nf(st.stars)}</dd></div><div><dt>Commits 24h</dt><dd>${nf(st.commits_24h)}${st.capped ? "+" : ""}</dd></div><div><dt>Open PRs</dt><dd>${nf(st.open_prs)}</dd></div><div><dt>Last push</dt><dd>${st.pushed_at ? ago(st.pushed_at) : "–"}</dd></div></dl>
              <a class="ld-link" href="https://github.com/${esc(r.repo)}" target="_blank" rel="noopener">github.com/${esc(r.repo)} ↗</a>`
-           : `<p class="ld-priv">${r.based_on?.length ? `Built on <b>${esc(r.based_on.join(" + "))}</b>. ` : ""}No public code, so it can't be tested outside its streams.</p>`}
+           : `<p class="ld-priv">${r.based_on?.length ? `Built on <b>${esc(r.based_on.join(" + "))}</b>. ` : ""}${r.removed ? "Removed from GitHub; its score still counts on PortWatch." : "No public code, so it can't be tested outside its streams."}</p>`}
       ${h ? `<p class="ld-ok">✓ ${esc(h)}</p>` : ""}${bl ? `<p class="ld-no">✕ ${esc(bl)}</p>` : ""}
     </article>`; }).join("");
 }
@@ -173,7 +173,7 @@ function renderPrivate(){
   const pv = D.portwatch.private || [];
   $("#private-sec").hidden = !pv.length;
   $("#privgrid").innerHTML = pv.map(p => `<article class="pv card reveal">
-    <div class="pv-h">${avatar(p)}<div><h3>${esc(p.name)} <span class="t-prv">Private</span></h3><p>${esc(p.byline || "")}</p></div><div class="pv-sc"><b>${p.score}</b><small>/100</small><span>${esc(p.stage)}${p.fps ? ` · ~${p.fps} fps` : ""}</span></div></div>
+    <div class="pv-h">${avatar(p)}<div><h3>${esc(p.name)} <span class="${p.removed ? "t-rmv" : "t-prv"}">${p.removed ? "Removed" : "Private"}</span></h3><p>${esc(p.byline || "")}</p></div><div class="pv-sc"><b>${p.score}</b><small>/100</small><span>${esc(p.stage)}${p.fps ? ` · ~${p.fps} fps` : ""}</span></div></div>
     ${segBar(p.score, "sb-sm")}${trackBars(p)}
     ${p.summary ? `<p class="pv-sum">${esc(p.summary)}</p>` : ""}
     <div class="pv-cols"><div class="ok"><h4>What works</h4><ul>${(p.highlights || []).map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>
