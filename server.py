@@ -1081,6 +1081,28 @@ def list_slides() -> list[dict]:
     return out
 
 
+FOOTAGE = STATIC / "footage"
+VID_EXT = {".webm"}   # the stream's Chromium has no H.264; scripts/add_footage.sh converts to WebM
+
+
+def list_footage() -> list[dict]:
+    """Clips dropped into static/footage/ with credits.json: [{file,title,team,creator,source,fps,note}].
+    A clip without a credits entry is not shown: every clip on stream must say whose it is."""
+    FOOTAGE.mkdir(exist_ok=True)
+    try:
+        credits = {Path(c.get("file", "")).name: c for c in json.loads((FOOTAGE / "credits.json").read_text())}
+    except Exception:
+        return []
+    out = []
+    for f in sorted(FOOTAGE.iterdir()):
+        c = credits.get(f.name)
+        if c and f.suffix.lower() in VID_EXT and f.is_file() and c.get("creator"):
+            out.append({"src": f"footage/{f.name}?v={int(f.stat().st_mtime)}",
+                        **{k: str(c.get(k) or "")[:120] for k in ("title", "team", "creator", "source", "note")},
+                        "fps": c.get("fps") if isinstance(c.get("fps"), (int, float)) else None})
+    return out
+
+
 def music_info() -> dict | None:
     """Playlist (music/playlist.json) + when stream.py started the audio, for the now-playing card."""
     try:
@@ -1108,7 +1130,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/state"):
             with _lock:
                 body = json.dumps({**STATE, "order": [r["slug"] for r in REPOS], "counter": COUNTER,
-                                   "slides": list_slides(), "build": build_stamp(), "music": music_info(),
+                                   "slides": list_slides(), "footage": list_footage(), "build": build_stamp(), "music": music_info(),
                                    "server_time": datetime.now(timezone.utc).isoformat()}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

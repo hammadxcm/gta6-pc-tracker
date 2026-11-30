@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   build:
+    # The site deploys from the public repo only; the private stream repo has no Pages site.
+    if: github.repository == 'hammadxcm/gta6-pc-tracker'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
