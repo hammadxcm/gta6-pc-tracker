@@ -409,6 +409,10 @@ def poll_loop():
 # Live port-race data from https://portwatch-vi.xyz (data/tracker.json). Scoring mirrors
 # their assets/js/scoring.js so ranks match the site. Strings are untrusted -> escaped in UI.
 PORTWATCH_URL = os.environ.get("PORTWATCH_URL", "https://portwatch-vi.xyz/data/tracker.json")
+# Since 2026-11-30 PortWatch's headline and race come from PortWatch Lab (community-tested scores), not tracker.json.
+COMMUNITY_URL = os.environ.get("COMMUNITY_URL", "https://portwatch-vi.xyz/data/community.json")
+LAB_MIN_TESTERS = 25        # lab-engine.js: testers one ray-tracing mode needs before its score counts
+LAB_SHARE = 30              # lab-engine.js LADDER_SHARE: Playable sits at 30% (the 0-50 ladder x 0.6)
 PORTWATCH_POLL = int(os.environ.get("PORTWATCH_POLL", "120"))
 # PortWatch scale (since 2026-11-24): a ladder up to Playable (50), then four quality tracks fill 50-100.
 MILESTONES = [("groundwork", "Groundwork", 0), ("loads", "Exe runs", 10), ("boots", "First frame", 20),
@@ -495,6 +499,41 @@ def score_effort(e: dict) -> dict:
     return {"score": math.floor(score * 10 + 0.5) / 10, "reached": reached, "reachedLabel": LABEL[reached], "tracks": tracks}
 
 
+def _mode_view(b: dict, mode: str):
+    """app.js modeView: one build in one ray-tracing mode, `testers` counting that mode only."""
+    m = (b.get("modes") or {}).get(mode)
+    if b.get("rt") == mode:
+        return {**b, "testers": (m or {}).get("testers", b.get("testers"))}
+    if not m or not (m.get("testers") or 0) > 0:
+        return None
+    if m.get("lab"):
+        return {**b, **m, "rt": mode}
+    playable = (m.get("score") or 0) >= LAB_SHARE
+    return {**b, "rt": mode, "testers": m["testers"], "withEvidence": None, "byVendor": {},
+            "gta": {"fps": m.get("fps"), "render": m.get("render")},
+            "lab": {"score": m.get("score"), "reached": "playable" if playable else None, "playable": playable}}
+
+
+def lab_views(c: dict):
+    """app.js labViews(''): each open build in its better RT mode with enough testers, ranked by Lab score."""
+    ranked, waiting = [], []
+    for bid, b in (c.get("builds") or {}).items():
+        if (b.get("status") or "testing") != "testing":
+            continue
+        b = {**b, "id": bid}
+        views = [v for v in (_mode_view(b, m) for m in ("on", "off"))
+                 if v and isinstance((v.get("lab") or {}).get("score"), (int, float))]
+        ok = sorted((v for v in views if (v.get("testers") or 0) >= LAB_MIN_TESTERS),
+                    key=lambda v: (-v["lab"]["score"], -(v.get("testers") or 0)))
+        if ok:
+            ranked.append(ok[0])
+        else:
+            waiting.append({**b, "testers": max([0] + [v.get("testers") or 0 for v in views])})
+    ranked.sort(key=lambda v: (-v["lab"]["score"], -(v.get("testers") or 0)))
+    waiting.sort(key=lambda v: (-v["testers"], str(v.get("name") or v["id"])))
+    return ranked, waiting
+
+
 def poll_portwatch():
     d, _ = gh(PORTWATCH_URL)
     # PortWatch countsInHeadline: not nuked, or nuked with keepScore (e.g. Belobug) -> still counts for the headline
@@ -515,37 +554,59 @@ def poll_portwatch():
                 "blockers": [str(h)[:110] for h in (r["e"].get("blockers") or [])[:3]],
                 "verification": r["e"].get("verification"),
                 "tracks": track_view(r, r["e"].get("gta") or {}), "playable": r["reached"] in ("playable", "complete"),
-                "removed": bool(r["e"].get("nuked"))} for r in everyone if not is_public(r["e"]) or r["e"].get("nuked")]
+                "removed": False} for r in everyone if not is_public(r["e"]) and not r["e"].get("nuked")]
     repo_re = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    c, _ = gh(COMMUNITY_URL + f"?ts={int(time.time() // 60)}")
+    ranked_lab, waiting = lab_views(c)
+    by_id = {e.get("id"): e for e in d.get("efforts", [])}
     out = []
-    for i, r in enumerate(ranked[:40]):
-        e = r["e"]
-        repo = e.get("repo") if repo_re.match(e.get("repo") or "") else None
-        out.append({"rank": i + 1, "name": str(e.get("name", ""))[:40], "repo": repo,
+    for i, b in enumerate(ranked_lab[:40]):
+        e = by_id.get(b.get("effortId")) or {}
+        repo = b.get("repo") if repo_re.match(b.get("repo") or "") else None
+        g, lab = b.get("gta") or {}, b.get("lab") or {}
+        reached = lab.get("reached") or "groundwork"
+        tr = lab.get("tracks") or {}
+        mem = b.get("memoryAtLeast") or {}
+        out.append({"rank": i + 1, "id": b["id"], "name": str(b.get("name") or b["id"])[:40], "repo": repo,
                     "avatar": f"https://github.com/{repo.split('/')[0]}.png?size=80" if repo else None,
-                    "score": r["score"], "stage": r["reachedLabel"], "approach": str(e.get("approach") or "")[:40],
-                    "target": str(e.get("target") or "")[:40], "stars": (e.get("stats") or {}).get("stars"),
-                    "verification": e.get("verification"), "summary": str(e.get("summary") or "")[:220],
-                    "tracks": track_view(r, e.get("gta") or {}), "playable": r["reached"] in ("playable", "complete"),
-                    "private": repo is None, "byline": str(e.get("byline") or "")[:80],
-                    "fps": (e.get("gta") or {}).get("fps"),
-                    "pushed_at": (e.get("stats") or {}).get("pushedAt"),
-                    "commits7d": (e.get("stats") or {}).get("commits7d"),
-                    "proven_on": str(e.get("provenOn") or "")[:100],
-                    "assessed_at": e.get("assessedAt"),
+                    "score": lab["score"], "stage": LABEL.get(reached, "Groundwork"), "rt": b.get("rt"),
+                    "testers": b.get("testers"), "reports": b.get("reports"), "with_evidence": b.get("withEvidence"),
+                    "fps": g.get("fps"), "fps_range": b.get("fpsRange"), "render": g.get("render"),
+                    "vram_gb": g.get("vramGb"), "ram_gb": g.get("ramGb"),
+                    "vram_over": bool(mem.get("vram")), "ram_over": bool(mem.get("ram")),
+                    "works_share": b.get("worksShare"), "crashes_per_hour": b.get("crashesPerHour"),
+                    "by_vendor": {k: {"fps": v.get("fps"), "reports": v.get("reports")} for k, v in (b.get("byVendor") or {}).items()},
+                    "approach": str(e.get("approach") or "")[:40], "target": str(e.get("target") or "")[:40],
+                    "stars": (e.get("stats") or {}).get("stars"), "verification": "lab",
+                    "summary": str(e.get("summary") or "")[:220],
+                    "tracks": [{"key": "perf", "label": "Frame rate", "v": tr.get("perf") or 0,
+                                "text": f"{g.get('fps')} fps" if g.get("fps") is not None else "not measured"},
+                               {"key": "render", "label": "Graphical fidelity", "v": tr.get("render") or 0,
+                                "text": f"{round((tr.get('render') or 0) * 100)}%"},
+                               {"key": "memory", "label": "Memory use", "v": tr.get("memory") or 0,
+                                "text": (f"{'over ' if mem.get('vram') else ''}{g.get('vramGb')} GB video · "
+                                         f"{'over ' if mem.get('ram') else ''}{g.get('ramGb')} GB RAM") if g.get("vramGb") else "needs more reports"}],
+                    "playable": bool(lab.get("playable")), "private": False, "byline": str(e.get("byline") or "")[:80],
+                    "pushed_at": (e.get("stats") or {}).get("pushedAt"), "commits7d": (e.get("stats") or {}).get("commits7d"),
+                    "proven_on": str(e.get("provenOn") or "")[:100], "assessed_at": c.get("updated"),
                     "highlights": [str(h)[:110] for h in (e.get("highlights") or [])[:3]],
                     "blockers": [str(h)[:110] for h in (e.get("blockers") or [])[:3]]})
-    top3 = everyone[:3]
-    furthest = max((next(i for i, m in enumerate(MILESTONES) if m[0] == r["reached"]) for r in everyone), default=0)
-    head = everyone[0] if everyone else None
+    top3 = out[:3]
+    key_idx = {m[0]: i for i, m in enumerate(MILESTONES)}
+    furthest = max((key_idx.get((b.get("lab") or {}).get("reached") or "groundwork", 0) for b in ranked_lab), default=0)
+    head = out[0] if out else None
     exe = d.get("exe") or {}
     return {
-        "updated": d.get("updated"),
+        "updated": c.get("updated"),            # the Lab's scoring run (scores, ranking, headline)
+        "tracker_updated": d.get("updated"),    # tracker.json (private builds, watchlist, takedowns, news)
+        "lab": {"testers": (c.get("totals") or {}).get("testers"), "reports": (c.get("totals") or {}).get("reports"),
+                "reference": str(c.get("reference") or "")[:120], "min_testers": LAB_MIN_TESTERS,
+                "waiting": [{"name": str(b.get("name") or b["id"])[:40], "repo": b.get("repo"), "testers": b["testers"]} for b in waiting[:12]]},
         "fetched_at": datetime.now(timezone.utc).isoformat(),
         "exe": {k: exe.get(k) for k in ("status", "releasedAt", "expectedAt", "by")},
         "leader": out[0] if out else None,   # top PUBLIC project (ranked #1)
-        "headline": {"name": str(head["e"].get("name", ""))[:40], "score": head["score"], "stage": head["reachedLabel"],
-                     "private": not is_public(head["e"])} if head else None,   # top of everyone, as PortWatch's headline
+        "headline": {"name": head["name"], "score": head["score"], "stage": head["stage"], "private": False,
+                     "rt": head["rt"]} if head else None,   # PortWatch's headline: the top Lab-tested build
         "private": private,
         # PortWatch discoveries not yet reviewed (no score/stage): shown in the race as UNRATED, most-starred first
         "unrated": sorted(({"name": str(c.get("name") or c["repo"].split("/")[-1])[:40], "repo": c["repo"],
@@ -554,13 +615,15 @@ def poll_portwatch():
                            and repo_re.match(c.get("repo") or "")
                            and c["repo"].lower() not in {str(e.get("repo") or "").lower() for e in d.get("efforts", [])}),
                           key=lambda x: -x["stars"]),
-        "top3": round(sum(r["score"] for r in top3) / len(top3), 1) if top3 else 0,
+        "top3": math.floor(sum(r["score"] for r in top3) / len(top3) * 10 + 0.5) / 10 if top3 else 0,
         "furthest": MILESTONES[furthest][1],
         "tracked": len(tracked),
         "watched": len(d.get("efforts", [])),
-        "playable_count": sum(1 for r in everyone if r["reached"] in ("playable", "complete")),
+        "playable_count": sum(1 for r in out if r["playable"]),
         "boots_count": sum(1 for r in everyone if _ladder((r["e"].get("gta") or {}).get("boots")) >= 1),
-        "milestones": [{"label": l, "at": at} for _, l, at in MILESTONES],
+        # the Lab squeezes the ladder into 0-30% (Playable at LAB_SHARE) and doesn't score groundwork
+        "milestones": [{"label": l, "at": 100 if k == "complete" else math.floor(at * LAB_SHARE / 50 * 10 + 0.5) / 10}
+                       for k, l, at in MILESTONES if k != "groundwork"],
         "milestone_desc": MILESTONE_DESC,
         "nuked": [{"name": str(e.get("name", ""))[:40], "repo": e.get("repo")} for e in d.get("efforts", []) if e.get("nuked")],
         "nuked_detail": [{"name": str(e.get("name", ""))[:40], "repo": e.get("repo"),
@@ -575,7 +638,8 @@ def poll_portwatch():
                          for e in d.get("efforts", []) if e.get("nuked")],
         "ours": [r["slug"] for r in REPOS],
         "ranked": out,
-        "history": [{k: h.get(k) for k in ("date", "leader", "top3", "tracked")} for h in d.get("history", [])][-14:],
+        # tracker.json's history is on the old hand-set scale, not comparable with Lab scores: left out
+        "history": [],
         "news": [{k: str(n.get(k) or "")[:240] for k in ("date", "category", "title", "dek")} for n in d.get("news", [])[:6]],
         "headlines": [{k: str(h.get(k) or "")[:160] for k in ("title", "outlet", "date")} for h in d.get("headlines", [])[:12]],
         "changes": [{k: str(c.get(k) or "")[:420] for k in ("date", "kind", "text")} for c in d.get("changes", [])[-30:]][::-1],
@@ -602,8 +666,8 @@ def _race_detect(pw: dict) -> None:
     cur = {r["name"]: {"rank": r["rank"], "stage": r["stage"], "score": r["score"]} for r in ranked}
     titles = [n.get("title", "") for n in pw.get("news") or []]
     prev = _race_load()
-    if prev is None:   # first run: seed the baseline, fire nothing
-        state = {"ranks": cur, "news_seen": titles, "events": []}
+    if prev is None or prev.get("model") != "lab":   # first run, or PortWatch's switch to Lab scores: re-seed, fire nothing
+        state = {"model": "lab", "ranks": cur, "news_seen": titles, "events": []}
         _RACE_FILE.write_text(json.dumps(state))
         STATE["race_events"] = []
         return
@@ -614,26 +678,26 @@ def _race_detect(pw: dict) -> None:
         base = {"name": name, "stage": c["stage"], "score": c["score"], "at": now, "to_rank": c["rank"]}
         if o is None:
             events.append({**base, "kind": "new_entry", "from_rank": None,
-                           "text": f"{name} enters the race at #{c['rank']} with {c['score']}/100 ({c['stage']})"})
+                           "text": f"{name} enters the race at #{c['rank']} with {c['score']}% ({c['stage']})"})
             continue
         if c["rank"] < o["rank"]:
             passed = holder.get(c["rank"])
             # only a real overtake if the team we passed is still ranked and now below us
             if passed and passed != name and passed in cur and cur[passed]["rank"] > c["rank"]:
                 events.append({**base, "kind": "overtake", "from_rank": o["rank"],
-                               "text": f"{name} overtakes {passed} for #{c['rank']} ({c['score']}/100)"})
+                               "text": f"{name} overtakes {passed} for #{c['rank']} ({c['score']}%)"})
         si = _RACE_STAGES.index(c["stage"]) if c["stage"] in _RACE_STAGES else -1
         so = _RACE_STAGES.index(o["stage"]) if o["stage"] in _RACE_STAGES else -1
         if si > so >= 0:
             events.append({**base, "kind": "stage_up", "from_rank": o["rank"],
-                           "text": f"{name} reaches {c['stage']}: now {c['score']}/100 at #{c['rank']}"})
+                           "text": f"{name} reaches {c['stage']}: now {c['score']}% at #{c['rank']}"})
     seen = set(prev.get("news_seen", []))
     for t in titles:
         if t and t not in seen and t.lower().startswith("exclusive"):
             events.append({"kind": "exclusive", "name": "PortWatch", "from_rank": None, "to_rank": None,
                            "stage": "", "score": None, "at": now, "text": t[:200]})
     all_events = (events + prev.get("events", []))[:10]
-    _RACE_FILE.write_text(json.dumps({"ranks": cur, "news_seen": list(seen | set(titles))[-200:], "events": all_events}))
+    _RACE_FILE.write_text(json.dumps({"model": "lab", "ranks": cur, "news_seen": list(seen | set(titles))[-200:], "events": all_events}))
     STATE["race_events"] = all_events
     for e in events:
         print("race event:", e["kind"], e["text"], flush=True)
@@ -702,7 +766,7 @@ def portwatch_loop():
             STATE["portwatch"] = poll_portwatch()
             STATE["portwatch_error"] = None
             ours = {c["slug"] for c in REPOS}
-            extra = [r["repo"] for r in STATE["portwatch"]["ranked"][:6] if r.get("repo") and r["repo"] not in ours]
+            extra = [r["repo"] for r in STATE["portwatch"]["ranked"][:8] if r.get("repo") and r["repo"] not in ours]
             STATE["team_stats"] = poll_team_stats(extra)
             try:
                 _race_detect(STATE["portwatch"])

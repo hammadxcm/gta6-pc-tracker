@@ -88,17 +88,19 @@ def faqs(data):
     q = [
         ("Does GTA 6 run on PC yet?",
          (f"Yes: a build reports the whole game finishable ({reached})." if complete else
-          f"Only in early, rough form. As of {day}, the furthest stage reached is “{reached}”: {H['name']} is at {H['score']:g}/100"
-          f"{' (a private build)' if H.get('private') else ''}, and the top public project is {L['name']} at {L['score']:g}/100"
-          f"{' at around ' + str(L['fps']) + ' fps' if L.get('fps') else ''}. Progress is self-reported by each team; "
+          f"Only in early, rough form. As of {day}, the furthest stage reached is “{reached}”: {H['name']} is at {H['score']:g}%"
+          f" in PortWatch Lab's community testing"
+          f"{' at around ' + str(L['fps']) + ' fps' if L.get('fps') else ''}, rated by {(pw.get('lab') or {}).get('testers') or 'many'} testers. "
           f"nobody can finish the game or play it smoothly yet.")),
         ("What are XCL and VIctory?",
          " ".join(f"{k} ({r['slug']}): {r.get('description') or ''}" for k, r in repos.items())
          + " Both are open source on GitHub, and this tracker follows their stars, pull requests and commits live."),
         ("How is the progress score calculated?",
-         "Each effort is scored 0–100. Getting in is a ladder: Groundwork (0–10), Exe runs (10), First frame (20), Main menu (30), "
-         "In the world (40) and Playable (50). Past Playable, story progress, rendering, performance and stability fill the other half; "
-         "100 means the whole game can be finished. Scores and stages come from PortWatch VI."),
+         "Since 30 November 2026 the race uses PortWatch Lab: community testers run each public build at 1440p upscaled to 4K "
+         "with no frame generation and report how far it gets, how fast it runs, how it looks and how much memory it needs. "
+         "Getting in is a ladder: Exe runs (6%), First frame (12%), Main menu (18%), In the world (24%) and Playable (30%). "
+         "Past Playable, frame rate, graphical fidelity and memory use fill the rest; 100% means the whole game can be finished. "
+         "A build is ranked once 25 testers have tried it in one ray-tracing mode. Private builds keep their owners' own ratings and are not ranked."),
         ("How often is this tracker updated?",
          "Every 15 minutes. GitHub stats come from the GitHub API, race scores and news from PortWatch VI, and press coverage from Google News."),
         ("Is this an official Rockstar or Take-Two site?",
@@ -123,7 +125,7 @@ def json_ld(data, q):
         {"@type": "ItemList", "name": "GTA VI on PC efforts by progress score", "numberOfItems": len(pw["ranked"]),
          "itemListOrder": "https://schema.org/ItemListOrderDescending",
          "itemListElement": [{"@type": "ListItem", "position": r["rank"],
-                              "name": f'{r["name"]}: {r["score"]}/100 ({r["stage"]})',
+                              "name": f'{r["name"]}: {r["score"]}% ({r["stage"]})',
                               **({"url": f'https://github.com/{r["repo"]}'} if r.get("repo") else {})} for r in pw["ranked"]]},
         {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": a,
                                             "acceptedAnswer": {"@type": "Answer", "text": b}} for a, b in q]},
@@ -171,15 +173,15 @@ def fill(tpl, slot, value):
 
 def leaders_html(data):
     pw = data["portwatch"]
-    rows = sorted([{**r, "pub": True} for r in pw["ranked"]] + [{**x, "pub": False} for x in pw.get("private", [])], key=lambda r: -r["score"])[:5]
+    rows = [{**r, "pub": True} for r in pw["ranked"]][:5]   # Lab ranking only; private builds aren't ranked
     return "\n".join(f'<article class="ld card"><div class="ld-tags"><span class="{"t-pub" if r["pub"] else "t-prv"}">'
                      f'{"#" + str(r["rank"]) + " public" if r["pub"] else "Private"}</span></div><div class="ld-who">{_avatar(r)}<h3>{e(r["name"])}</h3></div>'
-                     f'<div class="ld-sc"><b>{r["score"]:g}</b><small>/100</small></div><p class="ld-st">{e(r["stage"])}</p></article>' for r in rows)
+                     f'<div class="ld-sc"><b>{r["score"]:g}</b><small>%</small></div><p class="ld-st">{e(r["stage"])}</p></article>' for r in rows)
 
 
 def private_html(data):
     return "\n".join(f'<article class="pv card"><div class="pv-h">{_avatar(x)}<div><h3>{e(x["name"])} <span class="t-prv">Private</span></h3>'
-                     f'<p>{e(x.get("byline") or "")}</p></div><div class="pv-sc"><b>{x["score"]:g}</b><small>/100</small><span>{e(x["stage"])}</span></div></div>'
+                     f'<p>{e(x.get("byline") or "")}</p></div><div class="pv-sc"><b>{x["score"]:g}</b><small>%</small><span>{e(x["stage"])}</span></div></div>'
                      f'<p class="pv-sum">{e(x.get("summary") or "")}</p></article>' for x in data["portwatch"].get("private", []))
 
 
@@ -194,7 +196,7 @@ def render(data):
     tpl = (SITE / "index.template.html").read_text()
     built = datetime.fromisoformat(data["built_at"])
     q = faqs(data)
-    og_desc = (f"{L['name']} leads at {L['score']}/100 ({L['stage']}). Live scores, GitHub stats and news for XCL, VIctory "
+    og_desc = (f"{L['name']} leads at {L['score']}% ({L['stage']}) in PortWatch Lab's community testing. Live scores, GitHub stats and news for XCL, VIctory "
                f"and every team racing to run GTA VI on PC.") if L else "Live tracker of every effort to run GTA VI on PC."
     vid = (data.get("broadcast") or {}).get("video_id") or ""
     if not vid and (SITE.parent / "live_video.txt").is_file():
@@ -203,7 +205,7 @@ def render(data):
     out = (tpl.replace("__SITE_URL__", SITE_URL).replace("__OG_DESC__", e(og_desc)).replace("__JSON_LD__", json_ld(data, q)))
     H = pw.get("headline") or L
     out = fill(out, "score", e(H["score"]) if H else "–")
-    out = fill(out, "lead", f'Leader <b>{e(L["name"])}</b> · {e(L["stage"])} · top-3 average <b>{pw["top3"]}</b> · <b>{pw["watched"]}</b> efforts watched' if L else "")
+    out = fill(out, "lead", f'Leader <b>{e(L["name"])}</b> · {e(L["stage"])} · top-3 average <b>{pw["top3"]}</b> · community-tested by <b>{(pw.get("lab") or {}).get("testers") or 0:,}</b> testers' if L else "")
     out = fill(out, "board", board_html(pw))
     out = fill(out, "faq", faq_html(q))
     out = fill(out, "leaders", leaders_html(data))
@@ -215,7 +217,7 @@ def render(data):
         f'<p class="nk-repo">{e(n.get("repo") or "")}</p><p class="nk-note">{e(n.get("note") or "")}</p></article>' for n in pw.get("nuked_detail", [])))
     out = fill(out, "chips", "".join(f'<div class="chip"><b>{e(v)}</b><span>{e(l)}</span></div>' for v, l in (
         (pw.get("furthest"), "Furthest milestone"), (pw.get("top3"), "Top-3 average"),
-        (pw.get("playable_count", "–"), "Teams at Playable"), (pw.get("watched"), "Efforts tracked"))))
+        (f'{(pw.get("lab") or {}).get("testers") or 0:,}', "Testers"), (len(pw.get("ranked") or []), "Builds ranked"))))
     out = fill(out, "private", private_html(data))
     out = fill(out, "unrated", unrated_html(data))
     for slot, value in {**intel_html(data), **live_html(data)}.items():

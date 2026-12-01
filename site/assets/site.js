@@ -32,7 +32,7 @@ function renderHero(){
   $("#lead-score").textContent = H ? H.score : "–";
   $("#lead-line").innerHTML = !H ? "" : H.private
     ? `Furthest <b>${esc(H.name)}</b> (private build) · ${esc(H.stage)} · top public <b>${esc(L.name)}</b> ${L.score} · top-3 average <b>${pw.top3}</b>`
-    : `Leader <b>${esc(L.name)}</b> · ${esc(L.stage)} · top-3 average <b>${pw.top3}</b> · <b>${pw.watched}</b> efforts watched`;
+    : `Leader <b>${esc(L.name)}</b> · ${esc(L.stage)} · top-3 average <b>${pw.top3}</b> · community-tested by <b>${nf(pw.lab?.testers || 0)}</b> testers`;
   $("#clk-lbl").textContent = D.counter.label || "Since the executable dropped";
   $("#clk-note").textContent = `Counting from ${new Date(D.counter.start).toUTCString().replace(":00 GMT", " UTC")}`;
 }
@@ -134,14 +134,14 @@ function trackBars(r){
 }
 function renderChips(){
   const pw = D.portwatch;
-  $("#hchips").innerHTML = [[pw.furthest, "Furthest milestone"], [pw.top3, "Top-3 average"], [`${pw.playable_count ?? "–"}`, "Teams at Playable"], [pw.watched, "Efforts tracked"]]
+  $("#hchips").innerHTML = [[pw.furthest, "Furthest milestone"], [pw.top3, "Top-3 average"], [nf(pw.lab?.testers || 0), "Testers"], [`${(pw.ranked || []).length}`, "Builds ranked"]]
     .map(([v, l]) => `<div class="chip"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
 }
 
 const LCOL = ["#ff3e9a", "#ff8a5c", "#36e4e0", "#8d5cff", "#ffc38a", "#6ef0a0"];
 function leaders(n = 5){
-  const pw = D.portwatch, all = [...(pw.ranked || []).map(r => ({...r, pub: true})), ...(pw.private || []).map(p => ({...p, pub: false}))]
-    .sort((a, b) => b.score - a.score);
+  // PortWatch Lab ranking only: private builds are owner-rated on another scale and aren't ranked
+  const pw = D.portwatch, all = (pw.ranked || []).map(r => ({...r, pub: true}));
   const rows = all.slice(0, n);
   for (const slug of pw.ours || []) if (!rows.some(r => r.repo === slug)) { const f = all.find(r => r.repo === slug); if (f) rows.push(f); }
   const ours = new Map(D.repos.map(r => [r.slug, r])); let k = 0;
@@ -158,9 +158,9 @@ function renderLeaders(){
   const ours = new Set(D.portwatch.ours || []);
   $("#leadgrid").innerHTML = leaders(4).map(r => { const st = r.pub ? stats(r.repo) : null, h = (r.highlights || [])[0], bl = (r.blockers || [])[0];
     return `<article class="ld card reveal" style="--acc:${esc(r.color)}">
-      <div class="ld-tags"><span class="${r.removed ? "t-rmv" : r.pub ? "t-pub" : "t-prv"}">${r.removed ? "Removed · still counts" : r.pub ? "#" + r.rank + " public" : "Private"}</span>${ours.has(r.repo) ? '<span class="t-ours">On stream</span>' : ""}</div>
+      <div class="ld-tags"><span class="${r.removed ? "t-rmv" : r.pub ? "t-pub" : "t-prv"}">${r.removed ? "Removed · still counts" : r.pub ? "#" + r.rank + (r.testers ? " · " + nf(r.testers) + " testers" : "") : "Private"}</span>${ours.has(r.repo) ? '<span class="t-ours">On stream</span>' : ""}</div>
       <div class="ld-who">${avatar(r)}<h3>${esc(r.short)}</h3></div>
-      <div class="ld-sc"><b>${r.score}</b><small>/100</small></div>
+      <div class="ld-sc"><b>${r.score}</b><small>%</small></div>
       ${segBar(r.score, "sb-sm")}${trackBars(r)}
       <p class="ld-st">${esc(r.stage)}${r.fps ? ` · ~${r.fps} fps` : ""}</p>
       ${st ? `<dl class="ld-dl"><div><dt>Stars</dt><dd>${nf(st.stars)}</dd></div><div><dt>Commits 24h</dt><dd>${nf(st.commits_24h)}${st.capped ? "+" : ""}</dd></div><div><dt>Open PRs</dt><dd>${nf(st.open_prs)}</dd></div><div><dt>Last push</dt><dd>${st.pushed_at ? ago(st.pushed_at) : "–"}</dd></div></dl>
@@ -173,7 +173,7 @@ function renderPrivate(){
   const pv = D.portwatch.private || [];
   $("#private-sec").hidden = !pv.length;
   $("#privgrid").innerHTML = pv.map(p => `<article class="pv card reveal">
-    <div class="pv-h">${avatar(p)}<div><h3>${esc(p.name)} <span class="${p.removed ? "t-rmv" : "t-prv"}">${p.removed ? "Removed" : "Private"}</span></h3><p>${esc(p.byline || "")}</p></div><div class="pv-sc"><b>${p.score}</b><small>/100</small><span>${esc(p.stage)}${p.fps ? ` · ~${p.fps} fps` : ""}</span></div></div>
+    <div class="pv-h">${avatar(p)}<div><h3>${esc(p.name)} <span class="${p.removed ? "t-rmv" : "t-prv"}">${p.removed ? "Removed" : "Private"}</span></h3><p>${esc(p.byline || "")}</p></div><div class="pv-sc"><b>${p.score}</b><small>%</small><span>${esc(p.stage)}${p.fps ? ` · ~${p.fps} fps` : ""}</span></div></div>
     ${segBar(p.score, "sb-sm")}${trackBars(p)}
     ${p.summary ? `<p class="pv-sum">${esc(p.summary)}</p>` : ""}
     <div class="pv-cols"><div class="ok"><h4>What works</h4><ul>${(p.highlights || []).map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>
@@ -210,7 +210,7 @@ function renderChallenger(){
   $("#chal").innerHTML = `${avatar(c, "ini")}
     <div><div class="tags"><span class="pill red">${c.rank === 1 ? "New #1" : "Challenger #" + c.rank}</span>${c.private ? '<span class="pill">Private code</span>' : ""}<span class="pill">${esc(c.verification || "unverified")}</span></div>
       <h3>${esc(c.name)}</h3><p class="by">${esc(c.byline || c.approach)}${gap != null ? ` · ${gap >= 0 ? "+" : ""}${gap.toFixed(1)} vs ${esc(best.name)}` : ""}</p></div>
-    <div class="big"><b>${c.score}</b><small>/100</small><span>${esc(c.stage)}${c.fps ? ` · ~${c.fps} fps` : ""}</span></div>
+    <div class="big"><b>${c.score}</b><small>%</small><span>${esc(c.stage)}${c.fps ? ` · ~${c.fps} fps` : ""}</span></div>
     ${(() => { const st = stats(c.repo); return st ? `<p class="chal-st">★ <b>${nf(st.stars)}</b> stars · <b>${nf(st.commits_24h)}${st.capped ? "+" : ""}</b> commits 24h · <b>${nf(st.open_prs)}</b> open PRs · last push ${st.pushed_at ? ago(st.pushed_at) : "–"}</p>` : ""; })()}
     <div class="cols"><div class="ok"><h4>What works</h4><ul>${(c.highlights || []).map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>
       <div class="no"><h4>Blockers</h4><ul>${(c.blockers || []).map(h => `<li>${esc(h)}</li>`).join("")}</ul></div></div>`;

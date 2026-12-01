@@ -427,7 +427,7 @@ img{display:block}
 .rbars{margin-top:18px;display:flex;flex-direction:column;gap:8px;max-width:620px}
 .rb-lead{font-size:14.5px;color:var(--soft);font-weight:600}
 .rb-lead b{color:#fff}
-.rb{display:grid;grid-template-columns:92px 1fr 96px;align-items:center;gap:12px}
+.rb{display:grid;grid-template-columns:150px 1fr 96px;align-items:center;gap:12px}
 .rb-n{font-family:var(--disp);font-weight:800;font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rb-t{position:relative;height:10px;border-radius:5px;background:rgba(255,255,255,.1)}
 .rb-f{position:absolute;inset:0 auto 0 0;border-radius:5px;background:linear-gradient(90deg,var(--amber),var(--hot));box-shadow:0 0 12px rgba(255,79,154,.45)}
@@ -565,7 +565,7 @@ img{display:block}
 
 .ld .tracks,.pv .tracks{grid-template-columns:1fr!important;gap:7px!important}
 .seg-bar.sb-sm{height:9px;margin:2px 0}
-.rb-n{min-width:0;white-space:nowrap;overflow:visible}
+.rb-n{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tracks{grid-template-columns:repeat(4,minmax(0,1fr))}.trk{min-width:0}
 .eff .body{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 @media (max-width:900px){.tracks{grid-template-columns:repeat(2,minmax(0,1fr))!important}.eff .body{grid-template-columns:minmax(0,1fr)!important}}
