@@ -26,6 +26,9 @@ REPOS = [
     {"slug": "xcl-dev/xcl", "label": "XCL", "tagline": "Xbox Series → Windows", "accent": "#36d25e"},
 ]
 
+CONFIGURED_REPOS = [dict(c) for c in REPOS]   # REPOS itself is updated in place when a repo is taken down
+FALLBACK_ACCENTS = ["#ff3d81", "#36d25e", "#36e4e0", "#ff8a5c"]
+
 # Elapsed counter shown on stream. Start time taken from portwatch-vi.xyz (data/tracker.json -> exe.releasedAt).
 COUNTER = {"label": "Since the executable dropped", "start": "2026-11-23T14:36:00Z",
            "note": "23 Nov · 14:36 UTC"}
@@ -380,14 +383,67 @@ def poll_repo(cfg: dict) -> dict:
     }
 
 
+def _blocked_info(e) -> dict | None:
+    """GitHub answers 451 with {"block": {"reason": "dmca", "created_at", "html_url"}} for a taken-down repo."""
+    if getattr(e, "code", None) != 451:
+        return None
+    try:
+        b = json.loads(e.read().decode() or "{}").get("block") or {}
+    except Exception:
+        b = {}
+    return {"reason": b.get("reason") or "blocked", "at": b.get("created_at"), "url": b.get("html_url")}
+
+
+def _pick_fallback_repos(n: int = 2) -> list[dict]:
+    """Top public PortWatch Lab builds whose GitHub repo is still reachable (used when ours are all taken down)."""
+    out = []
+    for r in ((STATE.get("portwatch") or {}).get("ranked") or []):
+        slug = r.get("repo")
+        if not slug or slug in STATE.setdefault("blocked", {}):
+            continue
+        try:
+            gh(f"/repos/{slug}")
+        except Exception as e:
+            b = _blocked_info(e)
+            if b:
+                STATE["blocked"][slug] = {**b, "label": r["name"]}
+            continue
+        out.append({"slug": slug, "label": r["name"][:18], "tagline": f"PortWatch #{r['rank']} · {r['score']}%",
+                    "accent": FALLBACK_ACCENTS[len(out) % len(FALLBACK_ACCENTS)], "fallback": True})
+        if len(out) >= n:
+            break
+    return out
+
+
 def poll_loop():
     while True:
         STATE["checking"] = True
         try:
-            for cfg in REPOS:
-                data = poll_repo(cfg)
+            for cfg in list(REPOS):
+                try:
+                    data = poll_repo(cfg)
+                except Exception as e:
+                    b = _blocked_info(e)
+                    if not b:
+                        raise
+                    # taken down (DMCA): stop polling it, keep a record for the stream, carry on with the others
+                    STATE.setdefault("blocked", {})[cfg["slug"]] = {**b, "label": cfg["label"]}
+                    print(f"repo blocked: {cfg['slug']} ({b['reason']} {b['at']})", flush=True)
+                    REPOS[:] = [c for c in REPOS if c["slug"] != cfg["slug"]]
+                    with _lock:
+                        STATE["repos"].pop(cfg["slug"], None)
+                    continue
                 with _lock:
                     STATE["repos"][cfg["slug"]] = data
+            if not REPOS:   # every configured repo is gone: follow the top reachable PortWatch builds instead
+                picks = _pick_fallback_repos()
+                if picks:
+                    REPOS[:] = picks
+                    print("following instead:", ", ".join(c["slug"] for c in picks), flush=True)
+                    for cfg in picks:
+                        data = poll_repo(cfg)
+                        with _lock:
+                            STATE["repos"][cfg["slug"]] = data
             with _lock:
                 STATE["updated_at"] = datetime.now(timezone.utc).isoformat()
                 STATE["error"] = None
@@ -555,6 +611,7 @@ def poll_portwatch():
                 "verification": r["e"].get("verification"),
                 "tracks": track_view(r, r["e"].get("gta") or {}), "playable": r["reached"] in ("playable", "complete"),
                 "removed": False} for r in everyone if not is_public(r["e"]) and not r["e"].get("nuked")]
+    private = []   # PortWatch took its private builds' section down on 2026-12-01 (owner's call): not shown any more
     repo_re = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
     c, _ = gh(COMMUNITY_URL + f"?ts={int(time.time() // 60)}")
     ranked_lab, waiting = lab_views(c)
