@@ -415,35 +415,37 @@ def _pick_fallback_repos(n: int = 2) -> list[dict]:
     return out
 
 
+def poll_streamed() -> dict:
+    """Poll the streamed repos. A repo GitHub blocks (451, DMCA) is dropped and recorded in STATE["blocked"];
+    when none are left, follow the top reachable PortWatch Lab builds instead. Returns {slug: data}."""
+    out = {}
+    for cfg in list(REPOS):
+        try:
+            out[cfg["slug"]] = poll_repo(cfg)
+        except Exception as e:
+            b = _blocked_info(e)
+            if not b:
+                raise
+            STATE.setdefault("blocked", {})[cfg["slug"]] = {**b, "label": cfg["label"]}
+            print(f"repo blocked: {cfg['slug']} ({b['reason']} {b['at']})", flush=True)
+            REPOS[:] = [c for c in REPOS if c["slug"] != cfg["slug"]]
+    if not REPOS:   # every configured repo is gone: follow the top reachable PortWatch builds instead
+        picks = _pick_fallback_repos()
+        if picks:
+            REPOS[:] = picks
+            print("following instead:", ", ".join(c["slug"] for c in picks), flush=True)
+            for cfg in picks:
+                out[cfg["slug"]] = poll_repo(cfg)
+    return out
+
+
 def poll_loop():
     while True:
         STATE["checking"] = True
         try:
-            for cfg in list(REPOS):
-                try:
-                    data = poll_repo(cfg)
-                except Exception as e:
-                    b = _blocked_info(e)
-                    if not b:
-                        raise
-                    # taken down (DMCA): stop polling it, keep a record for the stream, carry on with the others
-                    STATE.setdefault("blocked", {})[cfg["slug"]] = {**b, "label": cfg["label"]}
-                    print(f"repo blocked: {cfg['slug']} ({b['reason']} {b['at']})", flush=True)
-                    REPOS[:] = [c for c in REPOS if c["slug"] != cfg["slug"]]
-                    with _lock:
-                        STATE["repos"].pop(cfg["slug"], None)
-                    continue
-                with _lock:
-                    STATE["repos"][cfg["slug"]] = data
-            if not REPOS:   # every configured repo is gone: follow the top reachable PortWatch builds instead
-                picks = _pick_fallback_repos()
-                if picks:
-                    REPOS[:] = picks
-                    print("following instead:", ", ".join(c["slug"] for c in picks), flush=True)
-                    for cfg in picks:
-                        data = poll_repo(cfg)
-                        with _lock:
-                            STATE["repos"][cfg["slug"]] = data
+            got = poll_streamed()
+            with _lock:
+                STATE["repos"] = {k: v for k, v in STATE["repos"].items() if k in got} | got
             with _lock:
                 STATE["updated_at"] = datetime.now(timezone.utc).isoformat()
                 STATE["error"] = None

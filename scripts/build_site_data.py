@@ -50,13 +50,14 @@ def main(out_path: str):
     prev_hist = {r["slug"]: r.get("history") or [] for r in prev.get("repos", [])}
     prev_radar = (prev.get("intel") or {}).get("radar_hist") or {}
     server.INTEL_HIST["radar"] = {k: list(v) for k, v in prev_radar.items()}
+    pw = server.poll_portwatch()
+    server.STATE["portwatch"] = pw   # needed to pick replacement repos if ours were taken down
     repos = []
-    for cfg in server.REPOS:
-        r = server.poll_repo(cfg)
+    for slug, r in server.poll_streamed().items():
         r["events"] = r["events"][:12]
         r["history"] = merge_hist(prev_hist.get(r["slug"]), r.get("history"))
         repos.append({k: r.get(k) for k in KEEP})
-    pw = server.poll_portwatch()
+    pw["ours"] = [c["slug"] for c in server.REPOS]
     ours = {c["slug"] for c in server.REPOS}
     team_stats = server.poll_team_stats([r["repo"] for r in pw["ranked"][:6] if r.get("repo") and r["repo"] not in ours])
     try:
