@@ -572,6 +572,38 @@ def _mode_view(b: dict, mode: str):
             "lab": {"score": m.get("score"), "reached": "playable" if playable else None, "playable": playable}}
 
 
+_PART_FIELDS = {"perf": ["fps"], "render": ["render"], "memory": ["vramGb", "ramGb"]}
+
+
+def _mode_entry(b: dict, mode: str):
+    """lab-engine.js modeEntry: one RT mode of a build entry, in full."""
+    m = (b.get("modes") or {}).get(mode)
+    if m and m.get("lab"):
+        return m
+    if b.get("rt") == mode and b.get("lab"):
+        return b
+    return {"lab": {"playable": (m.get("score") or 0) >= LAB_SHARE}, "gta": {"fps": m.get("fps"), "render": m.get("render")}} if m else None
+
+
+def _mode_counts(b: dict, mode: str) -> bool:
+    """lab-engine.js modeCounts (since 2026-12-01): LAB_MIN_TESTERS testers in that mode AND, once Playable,
+    every part of the score measured (frame rate, fidelity, memory)."""
+    m = (b.get("modes") or {}).get(mode) or {}
+    testers = (m.get("testers", b.get("testers")) if b.get("rt") == mode else m.get("testers")) or 0
+    if testers < LAB_MIN_TESTERS:
+        return False
+    e = _mode_entry(b, mode)
+    if not (e and (e.get("lab") or {}).get("playable")):
+        return True
+    def has(v):
+        try:
+            return v is not None and v != "" and math.isfinite(float(v))
+        except (TypeError, ValueError):
+            return False
+    g, need = e.get("gta") or {}, e.get("need") or {}
+    return all(any(has(g.get(f)) for f in fs) or need.get(k) == 0 for k, fs in _PART_FIELDS.items())
+
+
 def lab_views(c: dict):
     """app.js labViews(''): each open build in its better RT mode with enough testers, ranked by Lab score."""
     ranked, waiting = [], []
@@ -581,7 +613,7 @@ def lab_views(c: dict):
         b = {**b, "id": bid}
         views = [v for v in (_mode_view(b, m) for m in ("on", "off"))
                  if v and isinstance((v.get("lab") or {}).get("score"), (int, float))]
-        ok = sorted((v for v in views if (v.get("testers") or 0) >= LAB_MIN_TESTERS),
+        ok = sorted((v for v in views if _mode_counts(b, v["rt"])),
                     key=lambda v: (-v["lab"]["score"], -(v.get("testers") or 0)))
         if ok:
             ranked.append(ok[0])
